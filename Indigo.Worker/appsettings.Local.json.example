@@ -1,0 +1,8 @@
+{
+  "Database": {
+    "ConnectionString": "Host=localhost;Port=5432;Database=indigo_local;Username=postgres;Password=postgres"
+  },
+  "Redis": {
+    "ConnectionString": "localhost:6379"
+  }
+}

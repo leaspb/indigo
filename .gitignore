@@ -1,7 +1,3 @@
-# Documentation / spec files
-INITIAL.md
-*.md
-
 # .NET build artifacts
 bin/
 obj/
@@ -61,3 +57,7 @@ _ReSharper*/
 appsettings.Local.json
 appsettings.*.local.json
 secrets.json
+
+# Documentation / spec files
+*.md
+!README.md

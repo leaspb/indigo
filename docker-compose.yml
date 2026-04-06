@@ -1,0 +1,75 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: indigo
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  indigo-worker:
+    build:
+      context: .
+      dockerfile: Indigo.Worker/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DOTNET_ENVIRONMENT: ${INDIGO_DOTNET_ENVIRONMENT:-Production}
+      Database__ConnectionString: Host=postgres;Port=5432;Database=indigo;Username=postgres;Password=postgres
+      Redis__ConnectionString: redis:6379
+    volumes:
+      - ./logs:/app/logs
+
+  indigo-api:
+    build:
+      context: .
+      dockerfile: Indigo.Api/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DOTNET_ENVIRONMENT: ${INDIGO_DOTNET_ENVIRONMENT:-Production}
+      Database__ConnectionString: Host=postgres;Port=5432;Database=indigo;Username=postgres;Password=postgres
+      Redis__ConnectionString: redis:6379
+      Api__CorsOrigins__0: http://localhost:3080
+    ports:
+      - "5080:8080"
+    volumes:
+      - ./logs:/app/logs
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/api/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  indigo-ui:
+    build:
+      context: ./indigo.Web
+      dockerfile: Dockerfile
+    depends_on:
+      indigo-api:
+        condition: service_healthy
+    ports:
+      - "3080:80"
+
+volumes:
+  postgres_data:
