@@ -1,11 +1,11 @@
 using System.Collections.Concurrent;
 using System.Globalization;
-using System.Text.Json;
 using System.Threading.Channels;
 using Indigo.Application.Abstractions;
 using Indigo.Application.Options;
 using Indigo.Application.Services;
 using Indigo.Domain.Models;
+using Indigo.Tests.Helpers;
 using Indigo.Worker.HostedServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -180,210 +180,9 @@ public sealed class ExchangeHostedServiceTests
         return await channel.Reader.ReadAsync(cts.Token);
     }
 
-    private sealed class TestExchangeClient : IExchangeClient
-    {
-        private readonly IReadOnlyCollection<RawTick> _ticks;
-
-        public TestExchangeClient(string name, IReadOnlyCollection<RawTick> ticks)
-        {
-            Name = name;
-            _ticks = ticks;
-        }
-
-        public string Name { get; }
-
-        public async IAsyncEnumerable<RawTick> StreamAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
-        {
-            foreach (var tick in _ticks)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                yield return tick;
-                await Task.Yield();
-            }
-        }
-
-        public bool TryParseRawTick(RawTick rawTick, out ParsedExchangeTick parsedTick)
-        {
-            return TryParse(rawTick, out parsedTick);
-        }
-    }
-
-    private sealed class DelayedExchangeClient : IExchangeClient
-    {
-        private readonly IReadOnlyCollection<RawTick> _ticks;
-        private readonly TimeSpan _delay;
-
-        public DelayedExchangeClient(string name, IReadOnlyCollection<RawTick> ticks, TimeSpan delay)
-        {
-            Name = name;
-            _ticks = ticks;
-            _delay = delay;
-        }
-
-        public string Name { get; }
-
-        public async IAsyncEnumerable<RawTick> StreamAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
-        {
-            foreach (var tick in _ticks)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                yield return tick;
-                await Task.Delay(_delay, cancellationToken);
-            }
-        }
-
-        public bool TryParseRawTick(RawTick rawTick, out ParsedExchangeTick parsedTick)
-        {
-            return TryParse(rawTick, out parsedTick);
-        }
-    }
-
-    private sealed class IdleAfterTicksExchangeClient : IExchangeClient
-    {
-        private readonly IReadOnlyCollection<RawTick> _ticks;
-        private readonly TimeSpan _delay;
-
-        public IdleAfterTicksExchangeClient(string name, IReadOnlyCollection<RawTick> ticks, TimeSpan delay)
-        {
-            Name = name;
-            _ticks = ticks;
-            _delay = delay;
-        }
-
-        public string Name { get; }
-
-        public async IAsyncEnumerable<RawTick> StreamAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
-        {
-            foreach (var tick in _ticks)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                yield return tick;
-                await Task.Delay(_delay, cancellationToken);
-            }
-
-            while (!cancellationToken.IsCancellationRequested)
-            {
-                await Task.Delay(_delay, cancellationToken);
-            }
-        }
-
-        public bool TryParseRawTick(RawTick rawTick, out ParsedExchangeTick parsedTick)
-        {
-            return TryParse(rawTick, out parsedTick);
-        }
-    }
-
-    private sealed class ThrowingStatusPublisher : ITickPublisher
-    {
-        private readonly bool _failInitialStatus;
-        private readonly bool _failFinalStatus;
-        private int _statusPublishCount;
-
-        public ThrowingStatusPublisher(bool failInitialStatus, bool failFinalStatus)
-        {
-            _failInitialStatus = failInitialStatus;
-            _failFinalStatus = failFinalStatus;
-        }
-
-        public Task PublishTickAsync(NormalizedTick tick, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task PublishExchangeStatusAsync(ExchangeStatusChangedEvent statusChangedEvent, CancellationToken cancellationToken)
-        {
-            _statusPublishCount++;
-
-            if (_statusPublishCount == 1 && _failInitialStatus)
-            {
-                throw new InvalidOperationException("initial status publish failed");
-            }
-
-            if (_statusPublishCount > 1 && _failFinalStatus)
-            {
-                throw new InvalidOperationException("final status publish failed");
-            }
-
-            return Task.CompletedTask;
-        }
-    }
-
-    private sealed class ThrowsOnFirstParseExchangeClient : IExchangeClient
-    {
-        private readonly IReadOnlyList<RawTick> _ticks;
-        private int _parseAttemptCount;
-
-        public ThrowsOnFirstParseExchangeClient(string name, IReadOnlyList<RawTick> ticks)
-        {
-            Name = name;
-            _ticks = ticks;
-        }
-
-        public string Name { get; }
-
-        public async IAsyncEnumerable<RawTick> StreamAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
-        {
-            foreach (var tick in _ticks)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                yield return tick;
-                await Task.Yield();
-            }
-        }
-
-        public bool TryParseRawTick(RawTick rawTick, out ParsedExchangeTick parsedTick)
-        {
-            if (Interlocked.Increment(ref _parseAttemptCount) == 1)
-            {
-                throw new InvalidOperationException("synthetic parse failure");
-            }
-
-            return TryParse(rawTick, out parsedTick);
-        }
-    }
-
-    private static bool TryParse(RawTick rawTick, out ParsedExchangeTick parsedTick)
-    {
-        using var document = JsonDocument.Parse(rawTick.RawPayload);
-        var data = document.RootElement.GetProperty("data");
-        parsedTick = new ParsedExchangeTick(
-            data.GetProperty("s").GetString()!,
-            decimal.Parse(data.GetProperty("p").GetString()!, CultureInfo.InvariantCulture),
-            decimal.Parse(data.GetProperty("q").GetString()!, CultureInfo.InvariantCulture),
-            DateTimeOffset.FromUnixTimeMilliseconds(data.GetProperty("T").GetInt64()));
-        return true;
-    }
-
-    private sealed class ListLogger<T> : ILogger<T>
-    {
-        public List<LogEntry> Entries { get; } = [];
-
-        public IDisposable BeginScope<TState>(TState state) where TState : notnull => NullScope.Instance;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            Entries.Add(new LogEntry(logLevel, formatter(state, exception)));
-        }
-
-        public sealed record LogEntry(LogLevel Level, string Message);
-
-        private sealed class NullScope : IDisposable
-        {
-            public static readonly NullScope Instance = new();
-
-            public void Dispose()
-            {
-            }
-        }
-    }
-
     private static async Task WaitForLogAsync(
         ListLogger<ExchangeHostedService> logger,
-        Func<ListLogger<ExchangeHostedService>.LogEntry, bool> predicate,
+        Func<CapturedLogEntry, bool> predicate,
         TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
@@ -402,7 +201,7 @@ public sealed class ExchangeHostedServiceTests
 
     private static async Task WaitForLogCountAsync(
         ListLogger<ExchangeHostedService> logger,
-        Func<ListLogger<ExchangeHostedService>.LogEntry, bool> predicate,
+        Func<CapturedLogEntry, bool> predicate,
         int expectedCount,
         TimeSpan timeout)
     {

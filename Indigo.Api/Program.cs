@@ -19,6 +19,7 @@ builder.Host.UseSerilog();
 
 builder.Services.AddIndigoSharedOptions(builder.Configuration);
 builder.Services.AddIndigoApiOptions(builder.Configuration);
+builder.Services.AddIndigoExchangeOptions(builder.Configuration);
 builder.Services.AddIndigoCoreInfrastructure(builder.Configuration);
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
@@ -57,10 +58,24 @@ app.UseSwaggerUI();
 app.UseCors("ApiCors");
 app.MapControllers();
 app.MapGet("/api/health", () => Results.Ok(new { status = "healthy" }));
-app.MapGet("/api/quotes/latest", async (ITickCache tickCache, CancellationToken cancellationToken) =>
+app.MapGet("/api/quotes/latest", async (
+    ITickCache tickCache,
+    Microsoft.Extensions.Options.IOptions<List<ExchangeOptions>> exchangeOptions,
+    CancellationToken cancellationToken) =>
 {
+    var allowedPairs = exchangeOptions.Value
+        .SelectMany(exchange => exchange.SymbolMappings.Values
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(ticker => (exchange.Name, Ticker: ticker)))
+        .ToHashSet();
+
     var latest = await tickCache.GetAllLatestAsync(cancellationToken);
-    return Results.Ok(latest.OrderBy(tick => tick.Ticker).ThenBy(tick => tick.Source));
+    var filtered = latest
+        .Where(tick => allowedPairs.Contains((tick.Source, tick.Ticker)))
+        .OrderBy(tick => tick.Ticker)
+        .ThenBy(tick => tick.Source);
+
+    return Results.Ok(filtered);
 });
 app.MapHub<TickHub>("/hub");
 

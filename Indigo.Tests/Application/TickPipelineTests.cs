@@ -3,7 +3,6 @@ using System.Threading.Channels;
 using Indigo.Application.Abstractions;
 using Indigo.Application.Options;
 using Indigo.Application.Services;
-using Indigo.Domain.Constants;
 using Indigo.Domain.Models;
 using Indigo.Infrastructure.Exchanges;
 using Microsoft.Extensions.Logging.Abstractions;

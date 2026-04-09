@@ -74,6 +74,15 @@ public static class ServiceCollectionExtensions
             .Validate(options => options.ReconnectMaxDelaySeconds > 0, "Pipeline:ReconnectMaxDelaySeconds must be greater than 0.")
             .ValidateOnStart();
 
+        services.AddIndigoExchangeOptions(configuration);
+
+        return services;
+    }
+
+    public static IServiceCollection AddIndigoExchangeOptions(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
         services
             .AddOptions<List<ExchangeOptions>>()
             .Bind(configuration.GetSection(ExchangeOptions.SectionName))

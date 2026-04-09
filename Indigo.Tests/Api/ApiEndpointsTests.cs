@@ -42,9 +42,9 @@ public sealed class ApiEndpointsTests : IClassFixture<ApiTestHostFactory>, IDisp
         // Arrange: seed three ticks out of order.
         var seedTicks = new[]
         {
-            new NormalizedTick("kraken",  "BTC/USD", 62000m, 1.5m, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "{}"),
-            new NormalizedTick("binance", "ETH/USD", 3200m,  0.8m, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "{}"),
-            new NormalizedTick("bybit",   "BTC/USD", 61990m, 2.1m, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "{}"),
+            new NormalizedTick("Kraken",  "BTC-USDT", 62000m, 1.5m, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "{}"),
+            new NormalizedTick("Binance", "ETH-USDT", 3200m,  0.8m, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "{}"),
+            new NormalizedTick("Bybit",   "BTC-USDT", 61990m, 2.1m, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "{}"),
         };
 
         // Use a fresh factory with seed ticks (separate from the class fixture to avoid shared state).
@@ -62,15 +62,39 @@ public sealed class ApiEndpointsTests : IClassFixture<ApiTestHostFactory>, IDisp
         Assert.Equal(3, ticks!.Length);
 
         // Expected sort order: Ticker ASC, then Source ASC
-        // BTC/USD + bybit, BTC/USD + kraken, ETH/USD + binance
-        Assert.Equal("BTC/USD", ticks[0].GetProperty("ticker").GetString());
-        Assert.Equal("bybit",   ticks[0].GetProperty("source").GetString());
+        // BTC-USDT + Bybit, BTC-USDT + Kraken, ETH-USDT + Binance
+        Assert.Equal("BTC-USDT", ticks[0].GetProperty("ticker").GetString());
+        Assert.Equal("Bybit",    ticks[0].GetProperty("source").GetString());
 
-        Assert.Equal("BTC/USD", ticks[1].GetProperty("ticker").GetString());
-        Assert.Equal("kraken",  ticks[1].GetProperty("source").GetString());
+        Assert.Equal("BTC-USDT", ticks[1].GetProperty("ticker").GetString());
+        Assert.Equal("Kraken",   ticks[1].GetProperty("source").GetString());
 
-        Assert.Equal("ETH/USD", ticks[2].GetProperty("ticker").GetString());
-        Assert.Equal("binance", ticks[2].GetProperty("source").GetString());
+        Assert.Equal("ETH-USDT", ticks[2].GetProperty("ticker").GetString());
+        Assert.Equal("Binance",  ticks[2].GetProperty("source").GetString());
+    }
+
+    [Fact]
+    public async Task GetQuotesLatest_FiltersOutTicksThatAreNotConfiguredInCurrentExchangeOptions()
+    {
+        var seedTicks = new[]
+        {
+            new NormalizedTick("Binance", "BTC-USDT", 62000m, 1.5m, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "{}"),
+            new NormalizedTick("Binance", "ADA-USDT", 0.55m,  500m, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "{}"),
+            new NormalizedTick("Unknown",  "BTC-USDT", 61990m, 2.1m, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "{}"),
+        };
+
+        await using var seededFactory = new ApiTestHostFactory().WithSeedTicks(seedTicks);
+        using var client = seededFactory.CreateClient();
+
+        var response = await client.GetAsync("/api/quotes/latest");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var ticks = await response.Content.ReadFromJsonAsync<JsonElement[]>();
+        Assert.NotNull(ticks);
+        Assert.Single(ticks!);
+        Assert.Equal("Binance", ticks[0].GetProperty("source").GetString());
+        Assert.Equal("BTC-USDT", ticks[0].GetProperty("ticker").GetString());
     }
 
     [Fact]

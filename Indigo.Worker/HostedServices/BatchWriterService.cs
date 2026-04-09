@@ -128,7 +128,7 @@ public sealed class BatchWriterService : BackgroundService
             // Do NOT rethrow — pipeline must not stall
         }
 
-        foreach (var tick in batch)
+        var postInsertTasks = batch.Select(async tick =>
         {
             try
             {
@@ -155,7 +155,9 @@ public sealed class BatchWriterService : BackgroundService
                     tick.Source,
                     tick.Ticker);
             }
-        }
+        }).ToArray();
+
+        await Task.WhenAll(postInsertTasks);
 
         _logger.LogDebug(
             "Flushed {Count} ticks in {DurationMs} ms.",

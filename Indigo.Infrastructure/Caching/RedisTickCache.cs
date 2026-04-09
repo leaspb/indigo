@@ -8,7 +8,7 @@ namespace Indigo.Infrastructure.Caching;
 
 public sealed class RedisTickCache : ITickCache
 {
-    private readonly IConnectionMultiplexer _redis;
+    private const string LatestTicksHashKey = "ticks:latest";
     private readonly IDatabase _database;
     private readonly ILogger<RedisTickCache> _logger;
 
@@ -16,7 +16,6 @@ public sealed class RedisTickCache : ITickCache
         IConnectionMultiplexer redis,
         ILogger<RedisTickCache> logger)
     {
-        _redis = redis;
         _database = redis.GetDatabase();
         _logger = logger;
     }
@@ -24,40 +23,32 @@ public sealed class RedisTickCache : ITickCache
     public async Task SetLatestAsync(NormalizedTick tick, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var key = $"tick:latest:{tick.Source}:{tick.Ticker}";
+        var field = $"{tick.Source}:{tick.Ticker}";
         var json = JsonSerializer.Serialize(tick);
-        await _database.StringSetAsync(key, json);
+        await _database.HashSetAsync(LatestTicksHashKey, field, json);
         _logger.LogTrace("Cached latest tick for {Source}:{Ticker}.", tick.Source, tick.Ticker);
     }
 
     public async Task<IReadOnlyCollection<NormalizedTick>> GetAllLatestAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var endpoints = _redis.GetEndPoints();
-        if (endpoints.Length == 0)
+        var entries = await _database.HashGetAllAsync(LatestTicksHashKey);
+        if (entries.Length == 0)
         {
             return Array.Empty<NormalizedTick>();
         }
 
-        var server = _redis.GetServer(endpoints[0]);
-        var keys = server.Keys(pattern: "tick:latest:*").ToArray();
-        if (keys.Length == 0)
+        var ticks = new List<NormalizedTick>(entries.Length);
+        foreach (var entry in entries)
         {
-            return Array.Empty<NormalizedTick>();
-        }
-
-        var values = await _database.StringGetAsync(keys);
-        var ticks = new List<NormalizedTick>(values.Length);
-        foreach (var value in values)
-        {
-            if (!value.HasValue)
+            if (!entry.Value.HasValue)
             {
                 continue;
             }
 
             try
             {
-                var tick = JsonSerializer.Deserialize<NormalizedTick>(value!);
+                var tick = JsonSerializer.Deserialize<NormalizedTick>(entry.Value!);
                 if (tick is not null)
                 {
                     ticks.Add(tick);

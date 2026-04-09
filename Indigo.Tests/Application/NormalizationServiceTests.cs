@@ -4,9 +4,6 @@ using Indigo.Domain.Constants;
 using Indigo.Domain.Models;
 using Indigo.Infrastructure.Exchanges;
 using Microsoft.Extensions.Logging.Abstractions;
-using System.Collections.Generic;
-using System.Linq;
-
 namespace Indigo.Tests.Application;
 
 public sealed class NormalizationServiceTests
@@ -170,7 +167,11 @@ public sealed class NormalizationServiceTests
     [Fact]
     public void Normalize_UsesRegisteredParserAndMapperStrategy()
     {
-        var exchange = new TestExchangeClient("Custom", ParseCustom);
+        var exchange = new TestExchangeClient("Custom", rawTick =>
+        {
+            var success = ParseCustom(rawTick, out var parsed);
+            return (success, parsed);
+        });
         var mapper = new StubExchangeSymbolMapper("Custom", "RAW-PAIR", "TEST-PAIR");
         var service = new NormalizationService([exchange], [mapper], NullLogger<NormalizationService>.Instance);
         var rawTick = new RawTick("Custom", "{}", DateTimeOffset.UnixEpoch);
@@ -187,65 +188,4 @@ public sealed class NormalizationServiceTests
         }
     }
 
-    /// <summary>
-    /// Test exchange client implementation for unit tests.
-    /// </summary>
-    private sealed class TestExchangeClient : IExchangeClient
-    {
-        private readonly ParseFunc _parseFunc;
-
-        public delegate bool ParseFunc(RawTick rawTick, out ParsedExchangeTick parsedTick);
-
-        public TestExchangeClient(string name, ParseFunc parseFunc)
-        {
-            Name = name;
-            _parseFunc = parseFunc;
-        }
-
-        public string Name { get; }
-
-        public IAsyncEnumerable<RawTick> StreamAsync(CancellationToken cancellationToken)
-        {
-            return StreamImpl();
-            
-#pragma warning disable CS1998
-            static async IAsyncEnumerable<RawTick> StreamImpl()
-            {
-                yield break;
-            }
-#pragma warning restore CS1998
-        }
-
-        public bool TryParseRawTick(RawTick rawTick, out ParsedExchangeTick parsedTick)
-        {
-            return _parseFunc(rawTick, out parsedTick);
-        }
-    }
-
-    private sealed class StubExchangeSymbolMapper : IExchangeSymbolMapper
-    {
-        private readonly string _rawSymbol;
-        private readonly string _canonicalTicker;
-
-        public StubExchangeSymbolMapper(string sourceName, string rawSymbol, string canonicalTicker)
-        {
-            SourceName = sourceName;
-            _rawSymbol = rawSymbol;
-            _canonicalTicker = canonicalTicker;
-        }
-
-        public string SourceName { get; }
-
-        public bool TryMapToCanonical(string exchangeSymbol, out string canonicalTicker)
-        {
-            if (string.Equals(exchangeSymbol, _rawSymbol, StringComparison.OrdinalIgnoreCase))
-            {
-                canonicalTicker = _canonicalTicker;
-                return true;
-            }
-
-            canonicalTicker = string.Empty;
-            return false;
-        }
-    }
 }

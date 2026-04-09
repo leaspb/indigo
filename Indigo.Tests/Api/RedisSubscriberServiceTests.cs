@@ -15,18 +15,6 @@ namespace Indigo.Tests.Api;
 /// </summary>
 public sealed class RedisSubscriberServiceTests
 {
-    // ---------------------------------------------------------------------------
-    // Infrastructure helpers
-    // ---------------------------------------------------------------------------
-
-    private sealed class ServiceContext
-    {
-        public RedisSubscriberService Service { get; init; } = null!;
-        public ISubscriber Subscriber { get; init; } = null!;
-        public IClientProxy AllProxy { get; init; } = null!;
-        public ILogger<RedisSubscriberService> Logger { get; init; } = null!;
-    }
-
     private static ServiceContext BuildService()
     {
         var subscriber = Substitute.For<ISubscriber>();

@@ -43,6 +43,13 @@ public sealed class ApiTestHostFactory : WebApplicationFactory<Program>
         builder.UseSetting("Database:RetentionDays", "7");
         builder.UseSetting("Redis:ConnectionString", "localhost:6379");
         builder.UseSetting("Api:CorsOrigins:0", "http://localhost:3000");
+        builder.UseSetting("Exchanges:0:Name", "Binance");
+        builder.UseSetting("Exchanges:0:SymbolMappings:BTCUSDT", "BTC-USDT");
+        builder.UseSetting("Exchanges:0:SymbolMappings:ETHUSDT", "ETH-USDT");
+        builder.UseSetting("Exchanges:1:Name", "Bybit");
+        builder.UseSetting("Exchanges:1:SymbolMappings:BTCUSDT", "BTC-USDT");
+        builder.UseSetting("Exchanges:2:Name", "Kraken");
+        builder.UseSetting("Exchanges:2:SymbolMappings:XBT/USD", "BTC-USDT");
 
         builder.ConfigureServices(services =>
         {

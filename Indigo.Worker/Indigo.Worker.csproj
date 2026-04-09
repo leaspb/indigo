@@ -17,7 +17,5 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Indigo.Infrastructure\Indigo.Infrastructure.csproj" />
-    <ProjectReference Include="..\Indigo.Application\Indigo.Application.csproj" />
-    <ProjectReference Include="..\Indigo.Domain\Indigo.Domain.csproj" />
   </ItemGroup>
 </Project>

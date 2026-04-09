@@ -25,10 +25,10 @@ docker compose up --build
 
 ## Service URLs
 
-- UI: `http://localhost:3000`
-- API: `http://localhost:5000`
-- Swagger: `http://localhost:5000/swagger`
-- Health: `http://localhost:5000/api/health`
+- UI: `http://localhost:3080`
+- API: `http://localhost:5080`
+- Swagger: `http://localhost:5080/swagger/index.html`
+- Health: `http://localhost:5080/api/health`
 
 ## Logs
 

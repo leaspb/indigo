@@ -159,6 +159,4 @@ public sealed class ExchangeHostedService : BackgroundService
                 statusChangedEvent.Source);
         }
     }
-
-    private sealed record ThroughputSample(DateTimeOffset Timestamp, long ProcessedCount, double ElapsedSeconds);
 }
