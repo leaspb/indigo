@@ -21,7 +21,6 @@ public sealed class RedisSubscriberServiceTests
         var redis = Substitute.For<IConnectionMultiplexer>();
         redis.GetSubscriber(Arg.Any<object?>()).Returns(subscriber);
 
-        // IHubContext<TickHub>.Clients is IHubClients (non-generic).
         var allProxy = Substitute.For<IClientProxy>();
         var hubClients = Substitute.For<IHubClients>();
         hubClients.All.Returns(allProxy);
@@ -41,10 +40,6 @@ public sealed class RedisSubscriberServiceTests
         };
     }
 
-    /// <summary>
-    /// Starts the service, captures the callback for the specified Redis channel,
-    /// then cancels to stop the service.
-    /// </summary>
     private static async Task<Action<RedisChannel, RedisValue>> StartAndCaptureHandlerAsync(
         RedisSubscriberService service,
         ISubscriber subscriber,
@@ -69,10 +64,6 @@ public sealed class RedisSubscriberServiceTests
         return captured!;
     }
 
-    // ---------------------------------------------------------------------------
-    // Tick forwarding
-    // ---------------------------------------------------------------------------
-
     [Fact]
     public async Task ExecuteAsync_TickPayload_ForwardsToSignalROnTick()
     {
@@ -86,19 +77,12 @@ public sealed class RedisSubscriberServiceTests
         var json = JsonSerializer.Serialize(tick);
         handler(RedisChannel.Literal("ticks"), json);
 
-        // Give the async lambda a moment to execute.
         await Task.Delay(100);
-
-        // IClientProxy.SendAsync is an extension method that calls SendCoreAsync.
         await ctx.AllProxy.Received(1).SendCoreAsync(
             TickHub.OnTick,
             Arg.Any<object[]>(),
             Arg.Any<CancellationToken>());
     }
-
-    // ---------------------------------------------------------------------------
-    // Exchange-status forwarding
-    // ---------------------------------------------------------------------------
 
     [Fact]
     public async Task ExecuteAsync_ExchangeStatusPayload_ForwardsToSignalROnExchangeStatus()
@@ -118,17 +102,12 @@ public sealed class RedisSubscriberServiceTests
             Arg.Any<CancellationToken>());
     }
 
-    // ---------------------------------------------------------------------------
-    // Malformed payload tolerance
-    // ---------------------------------------------------------------------------
-
     [Fact]
     public async Task ExecuteAsync_MalformedTickPayload_LogsWarningAndDoesNotThrow()
     {
         var ctx = BuildService();
         var handler = await StartAndCaptureHandlerAsync(ctx.Service, ctx.Subscriber, "ticks");
 
-        // Act: invoke handler with invalid JSON — must not escape the handler.
         Exception? thrown = null;
         try
         {
@@ -142,13 +121,10 @@ public sealed class RedisSubscriberServiceTests
 
         Assert.Null(thrown);
 
-        // No tick forwarded.
         await ctx.AllProxy.DidNotReceive().SendCoreAsync(
             TickHub.OnTick,
             Arg.Any<object[]>(),
             Arg.Any<CancellationToken>());
-
-        // Warning was logged (ILogger.Log<TState> is the underlying virtual method).
         ctx.Logger.Received().Log(
             LogLevel.Warning,
             Arg.Any<EventId>(),

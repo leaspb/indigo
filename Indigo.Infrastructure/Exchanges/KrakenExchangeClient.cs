@@ -23,7 +23,7 @@ public sealed class KrakenExchangeClient : BaseExchangeClient
 
     public override string Name => ExchangeNames.Kraken;
 
-    protected override Uri BuildUri(IReadOnlyCollection<string> symbols) => 
+    protected override Uri BuildUri() =>
         new("wss://ws.kraken.com/v2");
 
     protected override async Task OnConnectedAsync(ClientWebSocket socket, CancellationToken cancellationToken)

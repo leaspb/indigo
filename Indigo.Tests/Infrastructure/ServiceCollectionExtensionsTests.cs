@@ -13,7 +13,7 @@ namespace Indigo.Tests.Infrastructure;
 public sealed class ServiceCollectionExtensionsTests
 {
     [Fact]
-    public void AddIndigoCoreInfrastructure_RegistersProductionInfrastructure()
+    public void AddCoreInfrastructure_RegistersProductionInfrastructure()
     {
         var services = new ServiceCollection();
         var configuration = new ConfigurationBuilder()
@@ -26,8 +26,8 @@ public sealed class ServiceCollectionExtensionsTests
             .Build();
 
         services.AddLogging();
-        services.AddIndigoSharedOptions(configuration);
-        services.AddIndigoCoreInfrastructure(configuration);
+        services.AddSharedOptions(configuration);
+        services.AddCoreInfrastructure(configuration);
 
         var provider = services.BuildServiceProvider();
 

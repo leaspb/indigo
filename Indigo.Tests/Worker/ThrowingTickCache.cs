@@ -30,20 +30,8 @@ internal sealed class ThrowingTickCache : ITickCache
     public Task<IReadOnlyCollection<NormalizedTick>> GetAllLatestAsync(CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyCollection<NormalizedTick>>(_storedTicks.ToArray());
 
-    public async Task WaitForTickerAsync(string ticker, TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-
-        while (DateTime.UtcNow < deadline)
-        {
-            if (_storedTicks.Any(tick => tick.Ticker == ticker))
-            {
-                return;
-            }
-
-            await Task.Delay(25);
-        }
-
-        throw new TimeoutException($"Ticker '{ticker}' was not observed in cache.");
-    }
+    public Task WaitForTickerAsync(string ticker, TimeSpan timeout)
+        => TestHelpers.PollUntilAsync(
+            () => _storedTicks.Any(tick => tick.Ticker == ticker),
+            timeout);
 }

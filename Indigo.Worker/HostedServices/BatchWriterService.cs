@@ -2,21 +2,20 @@ using System.Threading.Channels;
 using Indigo.Application.Abstractions;
 using Indigo.Application.Options;
 using Indigo.Domain.Models;
+using Indigo.Worker.Services;
 using Microsoft.Extensions.Options;
-using Polly;
-using Polly.Retry;
 
 namespace Indigo.Worker.HostedServices;
 
 public sealed class BatchWriterService : BackgroundService
 {
+    private static readonly TimeSpan ShutdownFlushTimeout = TimeSpan.FromSeconds(5);
+
     private readonly Channel<NormalizedTick> _channel;
-    private readonly ITickRepository _repository;
-    private readonly ITickCache _tickCache;
-    private readonly ITickPublisher _tickPublisher;
     private readonly PipelineOptions _options;
     private readonly ILogger<BatchWriterService> _logger;
-    private readonly ResiliencePipeline _retryPipeline;
+    private readonly TickBatchPersister _persister;
+    private readonly TickBatchDispatcher _dispatcher;
 
     public BatchWriterService(
         Channel<NormalizedTick> channel,
@@ -27,34 +26,10 @@ public sealed class BatchWriterService : BackgroundService
         ILogger<BatchWriterService> logger)
     {
         _channel = channel;
-        _repository = repository;
-        _tickCache = tickCache;
-        _tickPublisher = tickPublisher;
         _options = options.Value;
         _logger = logger;
-
-        var builder = new ResiliencePipelineBuilder();
-
-        if (_options.BatchWriterRetryCount >= 1)
-        {
-            builder.AddRetry(new RetryStrategyOptions
-            {
-                MaxRetryAttempts = _options.BatchWriterRetryCount,
-                Delay = TimeSpan.FromSeconds(1),
-                BackoffType = DelayBackoffType.Exponential,
-                UseJitter = true,
-                OnRetry = args =>
-                {
-                    _logger.LogWarning(
-                        args.Outcome.Exception,
-                        "BulkInsertAsync attempt {Attempt} failed. Retrying...",
-                        args.AttemptNumber + 1);
-                    return ValueTask.CompletedTask;
-                }
-            });
-        }
-
-        _retryPipeline = builder.Build();
+        _persister = new TickBatchPersister(repository, _options, logger);
+        _dispatcher = new TickBatchDispatcher(tickCache, tickPublisher, logger);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -110,54 +85,13 @@ public sealed class BatchWriterService : BackgroundService
     private async Task FlushAsync(IReadOnlyCollection<NormalizedTick> batch, CancellationToken cancellationToken)
     {
         var startedAt = DateTimeOffset.UtcNow;
-
-        try
+        var persisted = await _persister.PersistAsync(batch, cancellationToken);
+        if (!persisted)
         {
-            await _retryPipeline.ExecuteAsync(async ct =>
-            {
-                await _repository.BulkInsertAsync(batch, ct);
-            }, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(
-                ex,
-                "BulkInsertAsync failed after {RetryCount} retries. Dropping batch of {Count} ticks. Ingestion continues.",
-                _options.BatchWriterRetryCount,
-                batch.Count);
-            // Do NOT rethrow — pipeline must not stall
+            return;
         }
 
-        var postInsertTasks = batch.Select(async tick =>
-        {
-            try
-            {
-                await _tickCache.SetLatestAsync(tick, cancellationToken);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(
-                    ex,
-                    "Failed to cache latest tick for {Source}:{Ticker}.",
-                    tick.Source,
-                    tick.Ticker);
-            }
-
-            try
-            {
-                await _tickPublisher.PublishTickAsync(tick, cancellationToken);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(
-                    ex,
-                    "Failed to publish tick for {Source}:{Ticker}.",
-                    tick.Source,
-                    tick.Ticker);
-            }
-        }).ToArray();
-
-        await Task.WhenAll(postInsertTasks);
+        await _dispatcher.DispatchAsync(batch, cancellationToken);
 
         _logger.LogDebug(
             "Flushed {Count} ticks in {DurationMs} ms.",
@@ -165,12 +99,12 @@ public sealed class BatchWriterService : BackgroundService
             (DateTimeOffset.UtcNow - startedAt).TotalMilliseconds);
 
         var count = _channel.Reader.Count;
-        var threshold = (int)(_options.ChannelCapacity * _options.ChannelWarnThresholdPercent / 100.0);
+        var threshold = _options.WarningThreshold();
         if (count >= threshold)
         {
             _logger.LogWarning(
-                "Channel utilization at {Pct}% ({Count}/{Capacity}). Consider increasing ChannelCapacity or reducing tick rate.",
-                count * 100 / _options.ChannelCapacity,
+                "Channel utilization at {Pct:F0}% ({Count}/{Capacity}). Consider increasing ChannelCapacity or reducing tick rate.",
+                count * 100.0 / _options.ChannelCapacity,
                 count,
                 _options.ChannelCapacity);
         }
@@ -183,7 +117,7 @@ public sealed class BatchWriterService : BackgroundService
             return;
         }
 
-        using var shutdownFlushCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var shutdownFlushCts = new CancellationTokenSource(ShutdownFlushTimeout);
         _logger.LogInformation("Flushing remaining {Count} ticks before shutdown.", batch.Count);
 
         try

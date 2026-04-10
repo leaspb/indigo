@@ -17,6 +17,12 @@ internal sealed class TestExchangeClient : IExchangeClient
 
     public string Name { get; }
 
+    public event Action<ExchangeStatusChangedEvent>? StatusChanged
+    {
+        add { }
+        remove { }
+    }
+
     public async IAsyncEnumerable<RawTick> StreamAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

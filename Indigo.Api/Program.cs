@@ -3,7 +3,7 @@ using Indigo.Api.Hubs;
 using Indigo.Application.Abstractions;
 using Indigo.Application.Options;
 using Indigo.Infrastructure.DependencyInjection;
-using Indigo.Infrastructure.Messaging;
+using Microsoft.OpenApi.Models;
 using Serilog;
 using Serilog.Events;
 
@@ -17,13 +17,19 @@ Log.Logger = new LoggerConfiguration()
 var builder = WebApplication.CreateBuilder(args);
 builder.Host.UseSerilog();
 
-builder.Services.AddIndigoSharedOptions(builder.Configuration);
-builder.Services.AddIndigoApiOptions(builder.Configuration);
-builder.Services.AddIndigoExchangeOptions(builder.Configuration);
-builder.Services.AddIndigoCoreInfrastructure(builder.Configuration);
-builder.Services.AddControllers();
+builder.Services.AddSharedOptions(builder.Configuration);
+builder.Services.AddApiOptions(builder.Configuration);
+builder.Services.AddExchangeOptions(builder.Configuration);
+builder.Services.AddCoreInfrastructure(builder.Configuration);
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new OpenApiInfo
+    {
+        Title = "Indigo API",
+        Version = "v1"
+    });
+});
 builder.Services.AddSignalR();
 builder.Services.AddCors(options =>
 {
@@ -56,7 +62,6 @@ var app = builder.Build();
 app.UseSwagger();
 app.UseSwaggerUI();
 app.UseCors("ApiCors");
-app.MapControllers();
 app.MapGet("/api/health", () => Results.Ok(new { status = "healthy" }));
 app.MapGet("/api/quotes/latest", async (
     ITickCache tickCache,

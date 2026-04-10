@@ -14,9 +14,15 @@ namespace Indigo.Infrastructure.Exchanges;
 /// </summary>
 public abstract class BaseExchangeClient : IExchangeClient
 {
+    private const int WebSocketBufferSize = 16 * 1024;
+    private const int WebSocketKeepAliveSeconds = 20;
+    private const int InitialReconnectDelaySeconds = 1;
+    private const int BackoffMultiplier = 2;
+
     private readonly ILogger _logger;
     private readonly IReadOnlyCollection<string> _symbols;
     private readonly TimeSpan _maxReconnectDelay;
+    private int _connectionState;
 
     protected BaseExchangeClient(
         ILogger logger,
@@ -33,10 +39,12 @@ public abstract class BaseExchangeClient : IExchangeClient
     /// </summary>
     public abstract string Name { get; }
 
+    public event Action<ExchangeStatusChangedEvent>? StatusChanged;
+
     /// <summary>
     /// WebSocket base URI for this exchange.
     /// </summary>
-    protected abstract Uri BuildUri(IReadOnlyCollection<string> symbols);
+    protected abstract Uri BuildUri();
 
     /// <summary>
     /// Called after successful WebSocket connection. Use for sending subscription messages.
@@ -69,34 +77,46 @@ public abstract class BaseExchangeClient : IExchangeClient
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var channel = Channel.CreateUnbounded<RawTick>();
-        _ = Task.Run(() => RunLoopAsync(channel.Writer, cancellationToken), cancellationToken);
+        var runLoopTask = Task.Run(() => RunLoopAsync(channel.Writer, cancellationToken), cancellationToken);
 
-        await foreach (var tick in channel.Reader.ReadAllAsync(cancellationToken))
+        try
         {
-            yield return tick;
+            await foreach (var tick in channel.Reader.ReadAllAsync(cancellationToken))
+            {
+                yield return tick;
+            }
+        }
+        finally
+        {
+            // Ensure any exception from the run loop is observed to prevent unobserved task exceptions.
+            if (runLoopTask.IsFaulted)
+            {
+                _logger.LogWarning(runLoopTask.Exception, "{Exchange} stream loop faulted.", Name);
+            }
         }
     }
 
     private async Task RunLoopAsync(ChannelWriter<RawTick> writer, CancellationToken cancellationToken)
     {
-        var delay = TimeSpan.FromSeconds(1);
+        var delay = TimeSpan.FromSeconds(InitialReconnectDelaySeconds);
 
         try
         {
             while (!cancellationToken.IsCancellationRequested)
             {
                 using var socket = new ClientWebSocket();
-                socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+                socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(WebSocketKeepAliveSeconds);
 
                 try
                 {
-                    var uri = BuildUri(_symbols);
+                    var uri = BuildUri();
                     _logger.LogInformation("Connecting to {Exchange} websocket at {Uri}", Name, uri);
                     await socket.ConnectAsync(uri, cancellationToken);
                     await OnConnectedAsync(socket, cancellationToken);
+                    PublishStatusChanged(isConnected: true);
 
                     _logger.LogInformation("{Exchange} websocket connected.", Name);
-                    delay = TimeSpan.FromSeconds(1);
+                    delay = TimeSpan.FromSeconds(InitialReconnectDelaySeconds);
 
                     await foreach (var rawMessage in ReceiveMessagesAsync(socket, cancellationToken))
                     {
@@ -110,6 +130,8 @@ public abstract class BaseExchangeClient : IExchangeClient
                             await writer.WriteAsync(new RawTick(Name, payload, DateTimeOffset.UtcNow), cancellationToken);
                         }
                     }
+
+                    PublishStatusChanged(isConnected: false);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -117,23 +139,37 @@ public abstract class BaseExchangeClient : IExchangeClient
                 }
                 catch (Exception exception)
                 {
+                    PublishStatusChanged(isConnected: false);
                     _logger.LogWarning(exception, "{Exchange} websocket failed. Reconnecting in {Delay}.", Name, delay);
                     await Task.Delay(delay, cancellationToken);
-                    delay = TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, _maxReconnectDelay.TotalSeconds));
+                    delay = TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * BackoffMultiplier, _maxReconnectDelay.TotalSeconds));
                 }
             }
         }
         finally
         {
+            PublishStatusChanged(isConnected: false);
             writer.TryComplete();
         }
+    }
+
+    private void PublishStatusChanged(bool isConnected)
+    {
+        var nextState = isConnected ? 1 : 0;
+        var previousState = Interlocked.Exchange(ref _connectionState, nextState);
+        if (previousState == nextState)
+        {
+            return;
+        }
+
+        StatusChanged?.Invoke(new ExchangeStatusChangedEvent(Name, isConnected, DateTimeOffset.UtcNow));
     }
 
     private static async IAsyncEnumerable<string> ReceiveMessagesAsync(
         ClientWebSocket socket,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var buffer = new byte[16 * 1024];
+        var buffer = new byte[WebSocketBufferSize];
 
         while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
         {

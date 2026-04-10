@@ -22,7 +22,7 @@ public sealed class BybitExchangeClient : BaseExchangeClient
 
     public override string Name => ExchangeNames.Bybit;
 
-    protected override Uri BuildUri(IReadOnlyCollection<string> symbols) => 
+    protected override Uri BuildUri() =>
         new("wss://stream.bybit.com/v5/public/spot");
 
     protected override async Task OnConnectedAsync(ClientWebSocket socket, CancellationToken cancellationToken)
@@ -70,11 +70,10 @@ public sealed class BybitExchangeClient : BaseExchangeClient
                 root, "s", "Trade payload does not contain a symbol (field 's').");
 
             // Bybit can use different timestamp fields: T, t, or ts
-            var timestamp = root.TryGetProperty("T", out var tUpper)
-                ? tUpper.GetInt64()
-                : root.TryGetProperty("t", out var tLower)
-                    ? tLower.GetInt64()
-                    : root.GetProperty("ts").GetInt64();
+            var timestamp = root.TryGetProperty("T", out var tUpper) ? tUpper.GetInt64()
+                : root.TryGetProperty("t", out var tLower) ? tLower.GetInt64()
+                : root.TryGetProperty("ts", out var ts) ? ts.GetInt64()
+                : throw new JsonException("Bybit payload missing timestamp field (T, t, or ts).");
 
             parsedTick = new ParsedExchangeTick(
                 symbol,

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Indigo.Application.Abstractions;
+using Indigo.Domain.Constants;
 using Indigo.Domain.Models;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
@@ -23,7 +24,7 @@ public sealed class RedisTickPublisher : ITickPublisher
     {
         cancellationToken.ThrowIfCancellationRequested();
         var json = JsonSerializer.Serialize(tick);
-        await _subscriber.PublishAsync(RedisChannel.Literal("ticks"), json);
+        await _subscriber.PublishAsync(RedisChannel.Literal(RedisChannels.Ticks), json);
         _logger.LogTrace("Published tick for {Source}:{Ticker}.", tick.Source, tick.Ticker);
     }
 
@@ -31,7 +32,7 @@ public sealed class RedisTickPublisher : ITickPublisher
     {
         cancellationToken.ThrowIfCancellationRequested();
         var json = JsonSerializer.Serialize(statusChangedEvent);
-        await _subscriber.PublishAsync(RedisChannel.Literal("exchange-status"), json);
+        await _subscriber.PublishAsync(RedisChannel.Literal(RedisChannels.ExchangeStatus), json);
         _logger.LogTrace("Published exchange status for {Source}.", statusChangedEvent.Source);
     }
 }

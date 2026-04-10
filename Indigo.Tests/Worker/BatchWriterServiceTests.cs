@@ -53,9 +53,55 @@ public sealed class BatchWriterServiceTests
         await service.StopAsync(CancellationToken.None);
 
         Assert.Equal(4, repository.AttemptCount);
-        Assert.Contains(cache.StoredTicks, tick => tick.Ticker == firstTick.Ticker);
+        Assert.DoesNotContain(cache.StoredTicks, tick => tick.Ticker == firstTick.Ticker);
         Assert.Contains(cache.StoredTicks, tick => tick.Ticker == secondTick.Ticker);
+        Assert.DoesNotContain(publisher.PublishedTicks, tick => tick.Ticker == firstTick.Ticker);
+        Assert.Contains(publisher.PublishedTicks, tick => tick.Ticker == secondTick.Ticker);
         Assert.Contains(logger.Entries, entry => entry.Level == LogLevel.Error && entry.Message.Contains("failed after", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenDatabaseWriteFailsAfterRetries_DoesNotCacheOrPublishDroppedBatch()
+    {
+        var channel = Channel.CreateBounded<NormalizedTick>(new BoundedChannelOptions(8)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest
+        });
+
+        var failedTick = CreateTick("BTC-USDT", 1m);
+        var repository = new SequencedRepository(
+            _ => new InvalidOperationException("batch failed"),
+            _ => new InvalidOperationException("batch failed"),
+            _ => new InvalidOperationException("batch failed"));
+        var cache = new RecordingTickCache();
+        var publisher = new RecordingTickPublisher();
+        var logger = new ListLogger<BatchWriterService>();
+        using var service = new BatchWriterService(
+            channel,
+            repository,
+            cache,
+            publisher,
+            Options.Create(new PipelineOptions
+            {
+                BatchSize = 1,
+                FlushIntervalMs = 25,
+                BatchWriterRetryCount = 2,
+                ChannelCapacity = 8,
+                ChannelWarnThresholdPercent = 80
+            }),
+            logger);
+
+        await service.StartAsync(CancellationToken.None);
+        await channel.Writer.WriteAsync(failedTick);
+        await WaitForLogAsync(
+            logger,
+            entry => entry.Level == LogLevel.Error && entry.Message.Contains("dropping batch", StringComparison.OrdinalIgnoreCase),
+            TimeSpan.FromSeconds(5));
+        await service.StopAsync(CancellationToken.None);
+
+        Assert.Equal(3, repository.AttemptCount);
+        Assert.DoesNotContain(cache.StoredTicks, tick => tick.Ticker == failedTick.Ticker);
+        Assert.DoesNotContain(publisher.PublishedTicks, tick => tick.Ticker == failedTick.Ticker);
     }
 
     [Fact]
@@ -228,4 +274,11 @@ public sealed class BatchWriterServiceTests
     private static NormalizedTick CreateTick(string ticker, decimal price) =>
         new("Binance", ticker, price, 1m, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, """{"p":"1"}""");
 
+    private static Task WaitForLogAsync(
+        ListLogger<BatchWriterService> logger,
+        Func<CapturedLogEntry, bool> predicate,
+        TimeSpan timeout)
+        => TestHelpers.PollUntilAsync(
+            () => logger.Entries.Any(predicate),
+            timeout);
 }

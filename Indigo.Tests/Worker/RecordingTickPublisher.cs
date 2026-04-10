@@ -5,8 +5,22 @@ namespace Indigo.Tests.Worker;
 
 internal sealed class RecordingTickPublisher : ITickPublisher
 {
-    public Task PublishTickAsync(NormalizedTick tick, CancellationToken cancellationToken) => Task.CompletedTask;
+    private readonly List<NormalizedTick> _publishedTicks = [];
+    private readonly List<ExchangeStatusChangedEvent> _exchangeStatuses = [];
+
+    public IReadOnlyCollection<NormalizedTick> PublishedTicks => _publishedTicks;
+
+    public IReadOnlyCollection<ExchangeStatusChangedEvent> ExchangeStatuses => _exchangeStatuses;
+
+    public Task PublishTickAsync(NormalizedTick tick, CancellationToken cancellationToken)
+    {
+        _publishedTicks.Add(tick);
+        return Task.CompletedTask;
+    }
 
     public Task PublishExchangeStatusAsync(ExchangeStatusChangedEvent statusChangedEvent, CancellationToken cancellationToken)
-        => Task.CompletedTask;
+    {
+        _exchangeStatuses.Add(statusChangedEvent);
+        return Task.CompletedTask;
+    }
 }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Indigo.Api.Hubs;
+using Indigo.Domain.Constants;
 using Indigo.Domain.Models;
 using Microsoft.AspNetCore.SignalR;
 using StackExchange.Redis;
@@ -26,37 +27,11 @@ public sealed class RedisSubscriberService : BackgroundService
     {
         var subscriber = _redis.GetSubscriber();
 
-        await subscriber.SubscribeAsync(RedisChannel.Literal("ticks"), async (_, payload) =>
-        {
-            try
-            {
-                var tick = JsonSerializer.Deserialize<NormalizedTick>(payload!);
-                if (tick is not null)
-                {
-                    await _hubContext.Clients.All.SendAsync(TickHub.OnTick, tick, CancellationToken.None);
-                }
-            }
-            catch (Exception exception)
-            {
-                _logger.LogWarning(exception, "Failed to process Redis tick payload.");
-            }
-        });
+        await SubscribeAndForwardAsync<NormalizedTick>(
+            subscriber, RedisChannels.Ticks, TickHub.OnTick, stoppingToken);
 
-        await subscriber.SubscribeAsync(RedisChannel.Literal("exchange-status"), async (_, payload) =>
-        {
-            try
-            {
-                var status = JsonSerializer.Deserialize<ExchangeStatusChangedEvent>(payload!);
-                if (status is not null)
-                {
-                    await _hubContext.Clients.All.SendAsync(TickHub.OnExchangeStatus, status, CancellationToken.None);
-                }
-            }
-            catch (Exception exception)
-            {
-                _logger.LogWarning(exception, "Failed to process Redis exchange-status payload.");
-            }
-        });
+        await SubscribeAndForwardAsync<ExchangeStatusChangedEvent>(
+            subscriber, RedisChannels.ExchangeStatus, TickHub.OnExchangeStatus, stoppingToken);
 
         try
         {
@@ -65,5 +40,28 @@ public sealed class RedisSubscriberService : BackgroundService
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
         }
+    }
+
+    private async Task SubscribeAndForwardAsync<T>(
+        ISubscriber subscriber,
+        string channel,
+        string eventName,
+        CancellationToken cancellationToken)
+    {
+        await subscriber.SubscribeAsync(RedisChannel.Literal(channel), async (_, payload) =>
+        {
+            try
+            {
+                var message = JsonSerializer.Deserialize<T>(payload!);
+                if (message is not null)
+                {
+                    await _hubContext.Clients.All.SendAsync(eventName, message, cancellationToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to process Redis message on channel {Channel}.", channel);
+            }
+        });
     }
 }

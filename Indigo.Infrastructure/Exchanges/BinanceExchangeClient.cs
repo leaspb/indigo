@@ -12,6 +12,8 @@ namespace Indigo.Infrastructure.Exchanges;
 /// </summary>
 public sealed class BinanceExchangeClient : BaseExchangeClient
 {
+    private const int SubscriptionRequestId = 1;
+
     public BinanceExchangeClient(
         ILogger<BinanceExchangeClient> logger,
         IReadOnlyCollection<string> symbols,
@@ -22,7 +24,7 @@ public sealed class BinanceExchangeClient : BaseExchangeClient
 
     public override string Name => ExchangeNames.Binance;
 
-    protected override Uri BuildUri(IReadOnlyCollection<string> symbols) =>
+    protected override Uri BuildUri() =>
         new("wss://stream.binance.com:9443/ws");
 
     protected override async Task OnConnectedAsync(ClientWebSocket socket, CancellationToken cancellationToken)
@@ -31,7 +33,7 @@ public sealed class BinanceExchangeClient : BaseExchangeClient
         {
             method = "SUBSCRIBE",
             @params = Symbols.Select(symbol => $"{symbol.ToLowerInvariant()}@trade").ToArray(),
-            id = 1
+            id = SubscriptionRequestId
         });
 
         var bytes = Encoding.UTF8.GetBytes(request);

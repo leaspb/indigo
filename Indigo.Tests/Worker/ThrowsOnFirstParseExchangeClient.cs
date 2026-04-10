@@ -16,13 +16,24 @@ internal sealed class ThrowsOnFirstParseExchangeClient : IExchangeClient
 
     public string Name { get; }
 
+    public event Action<ExchangeStatusChangedEvent>? StatusChanged;
+
     public async IAsyncEnumerable<RawTick> StreamAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        foreach (var tick in _ticks)
+        StatusChanged?.Invoke(new ExchangeStatusChangedEvent(Name, true, DateTimeOffset.UtcNow));
+
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            yield return tick;
-            await Task.Yield();
+            foreach (var tick in _ticks)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return tick;
+                await Task.Yield();
+            }
+        }
+        finally
+        {
+            StatusChanged?.Invoke(new ExchangeStatusChangedEvent(Name, false, DateTimeOffset.UtcNow));
         }
     }
 

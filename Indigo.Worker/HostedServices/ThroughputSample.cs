@@ -1,3 +1,6 @@
 namespace Indigo.Worker.HostedServices;
 
-internal sealed record ThroughputSample(DateTimeOffset Timestamp, long ProcessedCount, double ElapsedSeconds);
+internal readonly record struct ThroughputSample(
+    DateTimeOffset Timestamp,
+    long ProcessedCount,
+    double ElapsedSeconds);

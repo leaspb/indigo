@@ -100,14 +100,20 @@ public sealed class ApiEndpointsTests : IClassFixture<ApiTestHostFactory>, IDisp
     [Fact]
     public async Task GetSwagger_ReturnsSuccess()
     {
-        // The Swagger UI redirects /swagger to /swagger/index.html; both indicate Swagger is hosted.
         var response = await _client.GetAsync("/swagger");
 
-        // Accept 200 OK (after redirect) or 301/302 redirect — both indicate Swagger is hosted.
         Assert.True(
             response.StatusCode == HttpStatusCode.OK ||
             response.StatusCode == HttpStatusCode.Redirect ||
             response.StatusCode == HttpStatusCode.MovedPermanently,
             $"Expected Swagger to be accessible but got {response.StatusCode}");
+    }
+
+    [Fact]
+    public async Task GetSwaggerDocument_ReturnsSuccess()
+    {
+        var response = await _client.GetAsync("/swagger/v1/swagger.json");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 }

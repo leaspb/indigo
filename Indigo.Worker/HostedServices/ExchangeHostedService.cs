@@ -1,6 +1,7 @@
 using Indigo.Application.Abstractions;
 using Indigo.Application.Services;
 using Indigo.Domain.Models;
+using System.Threading.Channels;
 
 namespace Indigo.Worker.HostedServices;
 
@@ -9,18 +10,16 @@ namespace Indigo.Worker.HostedServices;
 /// </summary>
 public sealed class ExchangeHostedService : BackgroundService
 {
+    private const int ThroughputLogSampleEveryNthTick = 10;
+    private const int ThroughputRollingWindowSeconds = 10;
+
     private readonly IEnumerable<IExchangeClient> _exchanges;
     private readonly TickPipeline _tickPipeline;
     private readonly ITickPublisher _tickPublisher;
     private readonly ILogger<ExchangeHostedService> _logger;
+    private readonly ThroughputTracker _throughputTracker;
     private readonly TimeSpan _throughputLogInterval;
-    private readonly TimeSpan _throughputRollingWindow;
-    private readonly TimeProvider _timeProvider;
-    private readonly object _throughputLock = new();
-    private readonly Queue<ThroughputSample> _throughputSamples = new();
     private long _processedCount;
-    private long _lastThroughputCount;
-    private DateTimeOffset _lastThroughputLoggedAt;
 
     public ExchangeHostedService(
         IEnumerable<IExchangeClient> exchanges,
@@ -35,9 +34,11 @@ public sealed class ExchangeHostedService : BackgroundService
         _tickPublisher = tickPublisher;
         _logger = logger;
         _throughputLogInterval = throughputLogInterval ?? TimeSpan.FromSeconds(1);
-        _throughputRollingWindow = TimeSpan.FromSeconds(10);
-        _timeProvider = timeProvider ?? TimeProvider.System;
-        _lastThroughputLoggedAt = _timeProvider.GetUtcNow();
+        _throughputTracker = new ThroughputTracker(
+            _throughputLogInterval,
+            TimeSpan.FromSeconds(ThroughputRollingWindowSeconds),
+            timeProvider,
+            logger);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -49,9 +50,10 @@ public sealed class ExchangeHostedService : BackgroundService
 
     private async Task RunExchangeAsync(IExchangeClient exchange, CancellationToken cancellationToken)
     {
-        await TryPublishExchangeStatusAsync(
-            new ExchangeStatusChangedEvent(exchange.Name, true, _timeProvider.GetUtcNow()),
-            cancellationToken);
+        var statusChannel = Channel.CreateUnbounded<ExchangeStatusChangedEvent>();
+        void OnStatusChanged(ExchangeStatusChangedEvent statusChangedEvent) => statusChannel.Writer.TryWrite(statusChangedEvent);
+        exchange.StatusChanged += OnStatusChanged;
+        var statusRelayTask = RelayExchangeStatusesAsync(statusChannel.Reader, cancellationToken);
 
         try
         {
@@ -62,7 +64,9 @@ public sealed class ExchangeHostedService : BackgroundService
                     if (await _tickPipeline.ProcessAsync(rawTick, cancellationToken))
                     {
                         var count = Interlocked.Increment(ref _processedCount);
-                        if (count % 10 == 0)
+                        _throughputTracker.RecordTick(count);
+
+                        if (count % ThroughputLogSampleEveryNthTick == 0)
                         {
                             _logger.LogInformation("Processed ticks so far: {Count}", count);
                         }
@@ -80,66 +84,25 @@ public sealed class ExchangeHostedService : BackgroundService
         }
         finally
         {
-            if (!cancellationToken.IsCancellationRequested)
-            {
-                await TryPublishExchangeStatusAsync(
-                    new ExchangeStatusChangedEvent(exchange.Name, false, _timeProvider.GetUtcNow()),
-                    cancellationToken);
-            }
+            exchange.StatusChanged -= OnStatusChanged;
+            statusChannel.Writer.TryComplete();
+            await statusRelayTask;
         }
     }
 
     private async Task LogThroughputLoopAsync(CancellationToken cancellationToken)
     {
-        using var timer = new PeriodicTimer(_throughputLogInterval, _timeProvider);
+        using var timer = new PeriodicTimer(_throughputLogInterval);
 
         try
         {
             while (await timer.WaitForNextTickAsync(cancellationToken))
             {
-                LogCurrentThroughput();
+                _throughputTracker.TryLog();
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-        }
-    }
-
-    private void LogCurrentThroughput()
-    {
-        var currentCount = Interlocked.Read(ref _processedCount);
-        var now = _timeProvider.GetUtcNow();
-
-        lock (_throughputLock)
-        {
-            var elapsed = now - _lastThroughputLoggedAt;
-            if (elapsed < _throughputLogInterval)
-            {
-                return;
-            }
-
-            var processedSinceLastLog = currentCount - _lastThroughputCount;
-            _throughputSamples.Enqueue(new ThroughputSample(now, processedSinceLastLog, elapsed.TotalSeconds));
-
-            while (_throughputSamples.Count > 0 &&
-                   now - _throughputSamples.Peek().Timestamp > _throughputRollingWindow)
-            {
-                _throughputSamples.Dequeue();
-            }
-
-            var windowTicks = _throughputSamples.Sum(sample => sample.ProcessedCount);
-            var windowSeconds = _throughputSamples.Sum(sample => sample.ElapsedSeconds);
-            var rate = windowSeconds <= 0
-                ? 0
-                : windowTicks / windowSeconds;
-
-            _logger.LogInformation(
-                "Current throughput: {Rate:F2} ticks/sec (total {Count}).",
-                rate,
-                currentCount);
-
-            _lastThroughputCount = currentCount;
-            _lastThroughputLoggedAt = now;
         }
     }
 
@@ -153,10 +116,23 @@ public sealed class ExchangeHostedService : BackgroundService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(
-                ex,
-                "Failed to publish exchange status for {Source}.",
-                statusChangedEvent.Source);
+            _logger.LogWarning(ex, "Failed to publish exchange status for {Source}.", statusChangedEvent.Source);
+        }
+    }
+
+    private async Task RelayExchangeStatusesAsync(
+        ChannelReader<ExchangeStatusChangedEvent> reader,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await foreach (var statusChangedEvent in reader.ReadAllAsync(cancellationToken))
+            {
+                await TryPublishExchangeStatusAsync(statusChangedEvent, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
         }
     }
 }

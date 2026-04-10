@@ -74,37 +74,81 @@ dotnet build Indigo.sln
 dotnet test Indigo.Tests/Indigo.Tests.csproj
 ```
 
-## Current Status
-
-Implemented in this repo:
-- .NET solution and project structure
-- core domain models, normalization, deduplication, and pipeline logic
-- real public WebSocket clients for Binance, Bybit, and Kraken
-- PostgreSQL-backed schema management and batch persistence
-- Redis-backed latest-tick cache and pub/sub publisher
-- API health endpoint, latest snapshot endpoint, and SignalR hub
-- React/Vite UI for the quote matrix and exchange-status display
-- Dockerfiles and compose wiring
-
-## Phase 05 Validation
-
-Run the acceptance validator from the repo root:
-
-```bash
-bash scripts/phase05-validate-runtime.sh
-```
-
-It validates:
-- a 60-sample validation window whose average throughput is at or above `50 ticks/sec`
-- at least one emitted rolling 10-second throughput sample at `100 ticks/sec` or more
-- no `Unhandled exception` entries in worker or API logs during the run
-- positive PostgreSQL row-count growth during the validation window
-
-The validator uses compose and internal container probes, not host-published PostgreSQL or Redis ports. The worker emits a once-per-second rolling 10-second throughput signal, and the validator skips an initial warm-up segment before evaluating the 60-sample acceptance window. It runs the worker in `DOTNET_ENVIRONMENT=Validation`, which expands the checked-in real-exchange symbol set only for this acceptance run so the throughput contract is measured against a repeatable high-volume configuration. It prints an explicit pass/fail summary with throughput metrics and row-count evidence.
-
 ## Adding A New Exchange
 
-1. Add `SymbolMappings` to the `Exchanges` section in the worker config.
-2. Add a new `IExchangeClient` implementation for the target exchange's public stream and payload format.
-3. Register it explicitly in [ServiceCollectionExtensions.cs](/Users/eugene/projects/indigo/Indigo.Infrastructure/DependencyInjection/ServiceCollectionExtensions.cs).
-4. Verify the configured symbols flow through normalization, deduplication, publishing, and the UI snapshot/live update paths.
+### 1. Add symbol mappings to configuration
+
+Add a new entry to the `Exchanges` section in `Indigo.Worker/appsettings.json`:
+
+```json
+{
+  "Name": "NewExchange",
+  "SymbolMappings": {
+    "BTCUSD": "BTC-USDT",
+    "ETHUSD": "ETH-USDT"
+  }
+}
+```
+
+The key is the exchange-specific symbol, the value is the canonical ticker used throughout the system.
+
+### 2. Create the exchange client
+
+Create a new class in `Indigo.Infrastructure/Exchanges/` that inherits from `BaseExchangeClient`:
+
+```csharp
+public sealed class NewExchangeClient : BaseExchangeClient
+{
+    public NewExchangeClient(
+        ILogger<NewExchangeClient> logger,
+        IReadOnlyCollection<string> symbols,
+        TimeSpan maxReconnectDelay)
+        : base(logger, symbols, maxReconnectDelay)
+    {
+    }
+
+    public override string Name => ExchangeNames.NewExchange;
+
+    protected override Uri BuildUri() =>
+        new("wss://ws.newexchange.com/stream");
+
+    protected override async Task OnConnectedAsync(ClientWebSocket socket, CancellationToken cancellationToken)
+    {
+        // Send subscription message(s). Leave empty if subscription is via URI parameters.
+    }
+
+    protected override IEnumerable<string> ExtractPayloads(string message)
+    {
+        // Parse the raw WebSocket message and yield individual tick payloads as JSON strings.
+        // Skip non-trade messages (heartbeats, subscription confirmations, etc.).
+    }
+
+    public override bool TryParseRawTick(RawTick rawTick, out ParsedExchangeTick parsedTick)
+    {
+        // Parse rawTick.RawPayload and extract price, volume, symbol, timestamp.
+        // Return true on success, false on parse failure.
+    }
+}
+```
+
+### 3. Register the exchange
+
+**a)** Add the exchange name constant to `Indigo.Domain/Constants/ExchangeNames.cs`:
+
+```csharp
+public const string NewExchange = "NewExchange";
+```
+
+**b)** Register the client in the `ExchangeRegistrations` dictionary in `Indigo.Infrastructure/DependencyInjection/ExchangeIngestionServiceCollectionExtensions.cs`:
+
+```csharp
+[ExchangeNames.NewExchange] = Register<NewExchangeClient>(),
+```
+
+### 4. Verify
+
+Rebuild, run via `docker compose up --build`, and confirm:
+- Worker connects to the new exchange WebSocket
+- Ticks appear in the database (`SELECT * FROM ticks ORDER BY exchange_ts DESC LIMIT 10`)
+- The UI displays prices for the new exchange
+- No parse errors or warnings in the worker logs

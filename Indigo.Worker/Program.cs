@@ -16,10 +16,10 @@ Log.Logger = new LoggerConfiguration()
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddSerilog();
 
-builder.Services.AddIndigoSharedOptions(builder.Configuration);
-builder.Services.AddIndigoWorkerOptions(builder.Configuration);
-builder.Services.AddIndigoCoreInfrastructure(builder.Configuration);
-builder.Services.AddIndigoExchangeIngestion(builder.Configuration);
+builder.Services.AddSharedOptions(builder.Configuration);
+builder.Services.AddWorkerOptions(builder.Configuration);
+builder.Services.AddCoreInfrastructure(builder.Configuration);
+builder.Services.AddExchangeIngestion(builder.Configuration);
 
 builder.Services.AddSingleton(serviceProvider =>
 {

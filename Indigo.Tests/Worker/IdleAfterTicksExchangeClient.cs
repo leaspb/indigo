@@ -17,18 +17,29 @@ internal sealed class IdleAfterTicksExchangeClient : IExchangeClient
 
     public string Name { get; }
 
+    public event Action<ExchangeStatusChangedEvent>? StatusChanged;
+
     public async IAsyncEnumerable<RawTick> StreamAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        foreach (var tick in _ticks)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            yield return tick;
-            await Task.Delay(_delay, cancellationToken);
-        }
+        StatusChanged?.Invoke(new ExchangeStatusChangedEvent(Name, true, DateTimeOffset.UtcNow));
 
-        while (!cancellationToken.IsCancellationRequested)
+        try
         {
-            await Task.Delay(_delay, cancellationToken);
+            foreach (var tick in _ticks)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return tick;
+                await Task.Delay(_delay, cancellationToken);
+            }
+
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await Task.Delay(_delay, cancellationToken);
+            }
+        }
+        finally
+        {
+            StatusChanged?.Invoke(new ExchangeStatusChangedEvent(Name, false, DateTimeOffset.UtcNow));
         }
     }
 

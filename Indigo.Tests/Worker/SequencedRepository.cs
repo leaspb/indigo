@@ -16,8 +16,6 @@ internal sealed class SequencedRepository : ITickRepository
 
     public Task SeedSourcesAsync(IEnumerable<string> sourceNames, CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public IReadOnlyDictionary<string, int> GetSourceIdMap() => new Dictionary<string, int>();
-
     public Task BulkInsertAsync(IReadOnlyCollection<NormalizedTick> ticks, CancellationToken cancellationToken)
     {
         AttemptCount++;

@@ -9,6 +9,10 @@ namespace Indigo.Infrastructure.Persistence;
 
 public sealed class NpgsqlSchemaManager : ISchemaManager
 {
+    /// <summary>
+    /// PostgreSQL advisory lock key used to serialize concurrent schema migrations.
+    /// Chosen as an arbitrary large integer to avoid collisions with other application locks.
+    /// </summary>
     private const long SchemaLockKey = 670_031_001;
     private readonly string _connectionString;
     private readonly int _retentionDays;

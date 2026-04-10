@@ -144,6 +144,44 @@ public sealed class ExchangeHostedServiceTests
                      entry.Message.Contains("process raw tick", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public async Task ExecuteAsync_PublishesStatusesReportedByExchangeClient()
+    {
+        var exchange = new StatusSequenceExchangeClient("Binance", [CreateRawTick()]);
+        var channel = Channel.CreateBounded<NormalizedTick>(8);
+        var tickPipeline = CreatePipeline(exchange, channel);
+        var publisher = new RecordingTickPublisher();
+        var logger = new ListLogger<ExchangeHostedService>();
+        using var service = new ExchangeHostedService([exchange], tickPipeline, publisher, logger);
+
+        await service.StartAsync(CancellationToken.None);
+        _ = await WaitForTickAsync(channel, TimeSpan.FromSeconds(2));
+        await service.StopAsync(CancellationToken.None);
+
+        Assert.Collection(
+            publisher.ExchangeStatuses,
+            status =>
+            {
+                Assert.Equal("Binance", status.Source);
+                Assert.True(status.IsConnected);
+            },
+            status =>
+            {
+                Assert.Equal("Binance", status.Source);
+                Assert.False(status.IsConnected);
+            },
+            status =>
+            {
+                Assert.Equal("Binance", status.Source);
+                Assert.True(status.IsConnected);
+            },
+            status =>
+            {
+                Assert.Equal("Binance", status.Source);
+                Assert.False(status.IsConnected);
+            });
+    }
+
     private static RawTick CreateRawTick(int sequence = 1) =>
         new(
             "Binance",
@@ -180,44 +218,22 @@ public sealed class ExchangeHostedServiceTests
         return await channel.Reader.ReadAsync(cts.Token);
     }
 
-    private static async Task WaitForLogAsync(
+    private static Task WaitForLogAsync(
         ListLogger<ExchangeHostedService> logger,
         Func<CapturedLogEntry, bool> predicate,
         TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline)
-        {
-            if (logger.Entries.Any(predicate))
-            {
-                return;
-            }
+        => TestHelpers.PollUntilAsync(
+            () => logger.Entries.Any(predicate),
+            timeout);
 
-            await Task.Delay(25);
-        }
-
-        throw new TimeoutException($"Expected log entry was not observed. Entries: {string.Join(" | ", logger.Entries.Select(entry => entry.Message))}");
-    }
-
-    private static async Task WaitForLogCountAsync(
+    private static Task WaitForLogCountAsync(
         ListLogger<ExchangeHostedService> logger,
         Func<CapturedLogEntry, bool> predicate,
         int expectedCount,
         TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline)
-        {
-            if (logger.Entries.Count(predicate) >= expectedCount)
-            {
-                return;
-            }
-
-            await Task.Delay(25);
-        }
-
-        throw new TimeoutException($"Expected {expectedCount} matching log entries. Entries: {string.Join(" | ", logger.Entries.Select(entry => entry.Message))}");
-    }
+        => TestHelpers.PollUntilAsync(
+            () => logger.Entries.Count(predicate) >= expectedCount,
+            timeout);
 
     private static double ExtractRate(string message)
     {

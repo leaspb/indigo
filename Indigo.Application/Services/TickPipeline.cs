@@ -33,7 +33,6 @@ public sealed class TickPipeline
         var normalizedTick = _normalizationService.Normalize(rawTick);
         if (normalizedTick is null)
         {
-            _logger.LogWarning("Skipping raw tick from {Source} because normalization returned no result.", rawTick.Source);
             return false;
         }
 
@@ -48,7 +47,7 @@ public sealed class TickPipeline
             return false;
         }
 
-        if (_channel.Reader.CanCount && _channel.Reader.Count >= WarningThreshold())
+        if (_channel.Reader.CanCount && _channel.Reader.Count >= _options.WarningThreshold())
         {
             _logger.LogWarning(
                 "Tick channel utilization crossed warning threshold: {Count}/{Capacity}.",
@@ -58,10 +57,5 @@ public sealed class TickPipeline
 
         await _channel.Writer.WriteAsync(normalizedTick, cancellationToken);
         return true;
-    }
-
-    private int WarningThreshold()
-    {
-        return (int)Math.Ceiling(_options.ChannelCapacity * (_options.ChannelWarnThresholdPercent / 100d));
     }
 }

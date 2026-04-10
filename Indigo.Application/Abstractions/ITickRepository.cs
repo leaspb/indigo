@@ -6,7 +6,5 @@ public interface ITickRepository
 {
     Task SeedSourcesAsync(IEnumerable<string> sourceNames, CancellationToken cancellationToken);
 
-    IReadOnlyDictionary<string, int> GetSourceIdMap();
-
     Task BulkInsertAsync(IReadOnlyCollection<NormalizedTick> ticks, CancellationToken cancellationToken);
 }

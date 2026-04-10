@@ -19,37 +19,13 @@ internal sealed class RecordingTickCache : ITickCache
     public Task<IReadOnlyCollection<NormalizedTick>> GetAllLatestAsync(CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyCollection<NormalizedTick>>(_storedTicks.ToArray());
 
-    public async Task WaitForTickerAsync(string ticker, TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
+    public Task WaitForTickerAsync(string ticker, TimeSpan timeout)
+        => TestHelpers.PollUntilAsync(
+            () => _storedTicks.Any(tick => tick.Ticker == ticker),
+            timeout);
 
-        while (DateTime.UtcNow < deadline)
-        {
-            if (_storedTicks.Any(tick => tick.Ticker == ticker))
-            {
-                return;
-            }
-
-            await Task.Delay(25);
-        }
-
-        throw new TimeoutException($"Ticker '{ticker}' was not observed in cache.");
-    }
-
-    public async Task WaitForCountAsync(int count, TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-
-        while (DateTime.UtcNow < deadline)
-        {
-            if (_storedTicks.Count >= count)
-            {
-                return;
-            }
-
-            await Task.Delay(25);
-        }
-
-        throw new TimeoutException($"Cache did not reach count {count}.");
-    }
+    public Task WaitForCountAsync(int count, TimeSpan timeout)
+        => TestHelpers.PollUntilAsync(
+            () => _storedTicks.Count >= count,
+            timeout);
 }

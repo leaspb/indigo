@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Indigo.Domain.Models;
 
 namespace Indigo.Application.Services;
@@ -44,7 +43,7 @@ public sealed class DedupWindow
     internal static string BuildKey(NormalizedTick tick)
     {
         return string.Join(
-            '|',
+            '\0',
             tick.Source,
             tick.Ticker,
             tick.Price.ToString(System.Globalization.CultureInfo.InvariantCulture),

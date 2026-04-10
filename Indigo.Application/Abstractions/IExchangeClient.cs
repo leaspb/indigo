@@ -13,6 +13,11 @@ public interface IExchangeClient
     string Name { get; }
 
     /// <summary>
+    /// Raised whenever the underlying exchange connection status changes.
+    /// </summary>
+    event Action<ExchangeStatusChangedEvent>? StatusChanged;
+
+    /// <summary>
     /// Streams raw tick data from the exchange WebSocket feed.
     /// </summary>
     IAsyncEnumerable<RawTick> StreamAsync(CancellationToken cancellationToken);

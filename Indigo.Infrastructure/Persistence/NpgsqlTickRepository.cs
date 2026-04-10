@@ -10,8 +10,9 @@ namespace Indigo.Infrastructure.Persistence;
 
 public sealed class NpgsqlTickRepository : ITickRepository
 {
+    private const int ParamsPerTick = 7;
+
     private readonly string _connectionString;
-    private readonly Dictionary<string, int> _sourceIdMap = new(StringComparer.OrdinalIgnoreCase);
     private readonly ILogger<NpgsqlTickRepository> _logger;
 
     public NpgsqlTickRepository(
@@ -32,8 +33,7 @@ public sealed class NpgsqlTickRepository : ITickRepository
             const string sql = """
                 INSERT INTO sources (name)
                 VALUES ($1)
-                ON CONFLICT (name) DO UPDATE
-                SET name = EXCLUDED.name
+                ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
                 RETURNING id;
                 """;
 
@@ -42,12 +42,9 @@ public sealed class NpgsqlTickRepository : ITickRepository
             var result = await command.ExecuteScalarAsync(cancellationToken);
             var id = Convert.ToInt32(result, System.Globalization.CultureInfo.InvariantCulture);
 
-            _sourceIdMap[sourceName] = id;
             _logger.LogDebug("Seeded source {Source} with id {SourceId}.", sourceName, id);
         }
     }
-
-    public IReadOnlyDictionary<string, int> GetSourceIdMap() => _sourceIdMap;
 
     public async Task BulkInsertAsync(IReadOnlyCollection<NormalizedTick> ticks, CancellationToken cancellationToken)
     {
@@ -79,7 +76,7 @@ public sealed class NpgsqlTickRepository : ITickRepository
             command.Parameters.AddWithValue(tick.ExchangeTimestamp);
             command.Parameters.AddWithValue(tick.ReceivedAt);
             command.Parameters.AddWithValue(tick.RawPayload);
-            parameterIndex += 7;
+            parameterIndex += ParamsPerTick;
         }
 
         sql.Append(string.Join(',', rows));
